@@ -1,0 +1,69 @@
+# Security scans for Cinema Plus: secrets (gitleaks), dependencies + Dockerfiles (Trivy fs),
+# built image (Trivy image). Results appear in the repo's Security tab.
+name: Security Scan
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: "0 6 * * 1"   # every Monday
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secrets:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependencies:
+    name: Dependency & config scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig      # npm deps + Dockerfiles + k8s manifests
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy-fs.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+  image:
+    name: Container image scan (Trivy)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [server, client]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t cinema-plus-${{ matrix.service }}:scan ./${{ matrix.service }}
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: cinema-plus-${{ matrix.service }}:scan
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-${{ matrix.service }}.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-${{ matrix.service }}.sarif
+          category: trivy-image-${{ matrix.service }}
